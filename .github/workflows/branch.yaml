@@ -1,0 +1,61 @@
+---
+name: Validate Branch and Commits
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Validate branch name
+        env:
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          echo "Validating branch name: ${BRANCH_NAME}"
+          if [[ ! "${BRANCH_NAME}" =~ ^[A-Z]+-[0-9]+(-[a-z0-9-]+)?$ ]]; then
+            echo "Branch name must match pattern: XXXX-### or XXXX-####"
+            echo "Where X is an uppercase letter and # is a digit."
+            echo "e.g \"TOME-344-implements-feature\""
+            exit 1
+          fi
+          echo "✅ Branch name is valid"
+
+      - name: Validate commit messages
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: |
+            ${{ github.event_name == 'pull_request' &&
+            github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: |
+            ${{ github.event_name == 'pull_request' &&
+            github.event.pull_request.head.sha || github.sha }}
+        run: |
+          echo "Checking commits from ${BASE_SHA} to ${HEAD_SHA}"
+          INVALID_COUNT=0
+          INVALID_FILE=$(mktemp)
+          git rev-list --no-merges "${BASE_SHA}..${HEAD_SHA}" \
+            | while IFS= read -r commit; do
+            MSG=$(git log --format=%s -n 1 "${commit}")
+            SHORT_SHA=$(git rev-parse --short "${commit}")
+            echo "Checking commit ${SHORT_SHA}"
+            if [[ ! "${MSG}" =~ ^[A-Z]+-[0-9]+: ]]; then
+              echo "${SHORT_SHA}: ${MSG}" >> "${INVALID_FILE}"
+            fi
+          done
+          if [ -s "${INVALID_FILE}" ]; then
+            echo "❌ Found commit(s) with invalid messages:"
+            cat "${INVALID_FILE}"
+            echo ""
+            echo "e.g \"TOME-344: Init repo\""
+            rm -f "${INVALID_FILE}"
+            exit 1
+          fi
+          rm -f "${INVALID_FILE}"
+          echo "✅ All commit messages are valid"
